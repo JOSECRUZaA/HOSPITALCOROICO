@@ -20,8 +20,30 @@ class AuthService {
   constructor(db, auditFn) {
     this.db = db;
     this.audit = auditFn;
-    // In-memory session store: token -> { userId, lastActivityMs, ip }
-    this.sessions = new Map();
+    this.secret = process.env.SESSION_SECRET || 'coroico-farmacia-mvp-session-key-2026';
+    this.revokedTokens = new Set();
+  }
+
+  signToken(payload) {
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sig = crypto.createHmac('sha256', this.secret).update(encoded).digest('base64url');
+    return `${encoded}.${sig}`;
+  }
+
+  verifyToken(token) {
+    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+    if (this.revokedTokens.has(token)) return null;
+    const [encoded, sig] = token.split('.');
+    if (!encoded || !sig) return null;
+    const expected = crypto.createHmac('sha256', this.secret).update(encoded).digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    try {
+      return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
   }
 
   getInactivityTimeoutMinutes() {
@@ -72,9 +94,9 @@ class AuthService {
   }
 
   login(username, password, ip = '127.0.0.1') {
-    const cleanUser = String(username || '').trim();
+    const cleanUser = String(username || '').trim().toLowerCase();
     const user = this.db
-      .prepare('SELECT id, username, password_hash, activo FROM usuarios WHERE username = ?')
+      .prepare('SELECT id, username, password_hash, activo FROM usuarios WHERE LOWER(username) = ?')
       .get(cleanUser);
 
     if (!user || !verifyPassword(String(password || ''), user.password_hash)) {
@@ -95,10 +117,9 @@ class AuthService {
       .prepare("UPDATE usuarios SET ultimo_acceso = datetime('now', 'localtime') WHERE id = ?")
       .run(user.id);
 
-    const token = crypto.randomBytes(32).toString('hex');
-    this.sessions.set(token, {
+    const token = this.signToken({
       userId: user.id,
-      lastActivityMs: Date.now(),
+      iat: Date.now(),
       ip,
     });
 
@@ -113,24 +134,21 @@ class AuthService {
   }
 
   authenticate(token) {
-    if (!token) return null;
-    const session = this.sessions.get(token);
-    if (!session) return null;
+    const payload = this.verifyToken(token);
+    if (!payload || !payload.userId) return null;
 
     const timeoutMs = this.getInactivityTimeoutMinutes() * 60 * 1000;
-    if (Date.now() - session.lastActivityMs > timeoutMs) {
-      this.sessions.delete(token);
-      this.audit(session.userId, 'sesion_expirada', 'usuarios', session.userId, null, { motivo: 'inactividad' }, session.ip);
+    if (Date.now() - Number(payload.iat || 0) > timeoutMs) {
+      this.revokedTokens.add(token);
+      this.audit(payload.userId, 'sesion_expirada', 'usuarios', payload.userId, null, { motivo: 'inactividad' }, payload.ip || '127.0.0.1');
       return { expired: true };
     }
 
-    const profile = this.getUserPermissions(session.userId);
+    const profile = this.getUserPermissions(payload.userId);
     if (!profile || profile.activo !== 1) {
-      this.sessions.delete(token);
       return null;
     }
 
-    session.lastActivityMs = Date.now();
     return {
       token,
       timeoutMinutes: this.getInactivityTimeoutMinutes(),
@@ -139,10 +157,10 @@ class AuthService {
   }
 
   logout(token, ip = '127.0.0.1') {
-    const session = this.sessions.get(token);
-    if (session) {
-      this.sessions.delete(token);
-      this.audit(session.userId, 'logout', 'usuarios', session.userId, null, null, ip);
+    const payload = this.verifyToken(token);
+    if (token) this.revokedTokens.add(token);
+    if (payload?.userId) {
+      this.audit(payload.userId, 'logout', 'usuarios', payload.userId, null, null, ip);
     }
   }
 

@@ -17,6 +17,18 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
+function resolveRequestUrl(req) {
+  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (urlObj.searchParams.has('__path')) {
+    const originalPath = urlObj.searchParams.get('__path');
+    urlObj.searchParams.delete('__path');
+    if (originalPath && originalPath.startsWith('/')) {
+      urlObj.pathname = originalPath;
+    }
+  }
+  return urlObj;
+}
+
 function createApp(options = {}) {
   const db = openDatabase(options.dbPath);
   seedDatabase(db);
@@ -26,8 +38,8 @@ function createApp(options = {}) {
   const apiHandler = createApiHandler(db, auth, inv);
   const publicDir = path.join(__dirname, '..', 'public');
 
-  const server = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const requestHandler = async (req, res) => {
+    const urlObj = resolveRequestUrl(req);
 
     if (urlObj.pathname.startsWith('/api/')) {
       return apiHandler(req, res, urlObj);
@@ -46,35 +58,52 @@ function createApp(options = {}) {
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': mime });
     fs.createReadStream(filePath).pipe(res);
-  });
+  };
 
-  // Job periodico cada 60s para mantener estados de lotes y alertas sincronizados
-  const syncTimer = setInterval(() => {
-    try {
-      inv.syncLotStatesAndAlerts();
-    } catch (err) {
-      console.error('[SyncJob]', err);
-    }
-  }, 60_000);
-  syncTimer.unref();
+  const server = http.createServer(requestHandler);
+
+  // Job periodico solo en modo servidor continuo (no en Vercel serverless)
+  let syncTimer = null;
+  if (!process.env.VERCEL && !options.disableTimer) {
+    syncTimer = setInterval(() => {
+      try {
+        inv.syncLotStatesAndAlerts();
+      } catch (err) {
+        console.error('[SyncJob]', err);
+      }
+    }, 60_000);
+    syncTimer.unref();
+  }
 
   return {
     db,
     inv,
     auth,
     apiHandler,
+    requestHandler,
     server,
     close() {
-      clearInterval(syncTimer);
+      if (syncTimer) clearInterval(syncTimer);
       server.close();
       db.close();
     },
   };
 }
 
+let cachedApp = null;
+function getVercelHandler() {
+  return async (req, res) => {
+    if (!cachedApp) {
+      cachedApp = createApp({ disableTimer: true });
+    }
+    const urlObj = resolveRequestUrl(req);
+    return cachedApp.apiHandler(req, res, urlObj);
+  };
+}
+
 if (require.main === module) {
   const PORT = Number.parseInt(process.env.PORT || '3000', 10);
-  const HOST = process.env.HOST || '127.0.0.1';
+  const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
   const app = createApp();
 
   app.server.listen(PORT, HOST, () => {
@@ -84,11 +113,11 @@ if (require.main === module) {
     console.log('  Hospital General de los Yungas de Coroico');
     console.log('===================================================================');
     console.log(`  Servidor local activo: http://localhost:${PORT}`);
-    console.log(`  Base de datos local:   data/inventario_farmacia.sqlite`);
+    console.log('  Base de datos local:   data/inventario_farmacia.sqlite');
     console.log('  Presione Ctrl+C para detener el servidor.');
     console.log('===================================================================');
     console.log('');
   });
 }
 
-module.exports = { createApp };
+module.exports = { createApp, getVercelHandler, resolveRequestUrl };

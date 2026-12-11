@@ -11,6 +11,19 @@ function sendJson(res, status, data) {
 }
 
 function readJsonBody(req) {
+  if (req.body !== undefined) {
+    try {
+      if (typeof req.body === 'string') {
+        return Promise.resolve(req.body ? JSON.parse(req.body) : {});
+      }
+      if (Buffer.isBuffer(req.body)) {
+        return Promise.resolve(req.body.length ? JSON.parse(req.body.toString('utf8')) : {});
+      }
+      return Promise.resolve(req.body || {});
+    } catch {
+      return Promise.reject(new AppError('JSON invalido en la solicitud.', 400));
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;

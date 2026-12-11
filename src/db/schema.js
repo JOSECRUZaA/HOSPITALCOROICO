@@ -406,12 +406,16 @@ GROUP BY m.id, m.nombre, m.concentracion;
 `;
 
 function openDatabase(dbPath) {
-  const resolved = dbPath || path.join(__dirname, '..', '..', 'data', 'inventario_farmacia.sqlite');
+  const isVercel = Boolean(process.env.VERCEL);
+  const defaultPath = isVercel
+    ? path.join('/tmp', 'inventario_farmacia.sqlite')
+    : path.join(__dirname, '..', '..', 'data', 'inventario_farmacia.sqlite');
+  const resolved = dbPath || defaultPath;
   if (resolved !== ':memory:') {
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
   }
   const db = new DatabaseSync(resolved);
-  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(isVercel ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA_SQL);
   return db;

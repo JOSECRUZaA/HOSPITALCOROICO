@@ -52,10 +52,10 @@ test('MVP Farmacia: autenticacion, RBAC y reglas de negocio RN-03..RN-13', async
   const app = createApp({ dbPath: ':memory:' });
   t.after(() => app.close());
 
-  // 1. Login por rol
+  // 1. Login por rol (incluye verificacion insensible a mayusculas/minusculas en username)
   const loginFarm = await apiJson(app, '/api/auth/login', {
     method: 'POST',
-    body: { username: 'farmacia', password: 'Farmacia2026*' },
+    body: { username: 'FARMACIA', password: 'Farmacia2026*' },
   });
   assert.equal(loginFarm.status, 200);
   const farmToken = loginFarm.data.token;
@@ -286,4 +286,34 @@ test('MVP Farmacia: autenticacion, RBAC y reglas de negocio RN-03..RN-13', async
   });
   assert.equal(changeRole.status, 200);
   assert.equal(changeRole.data.item.rol_id, enfermeriaRole.id);
+
+  // 18. Compatibilidad Vercel: rewrite con __path y req.body pre-parseado
+  const { resolveRequestUrl } = require('../src/server');
+  const resolved = resolveRequestUrl({
+    url: '/api/index?__path=/api/recetas&q=Apaza',
+    headers: { host: 'hospitalcoroico.vercel.app' },
+  });
+  assert.equal(resolved.pathname, '/api/recetas');
+  assert.equal(resolved.searchParams.get('q'), 'Apaza');
+  assert.equal(resolved.searchParams.has('__path'), false);
+
+  const preParsedReq = {
+    method: 'POST',
+    url: '/api/index?__path=/api/auth/login',
+    headers: { host: 'hospitalcoroico.vercel.app', 'content-type': 'application/json' },
+    body: { username: 'FARMACIA', password: 'Farmacia2026*' },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  let preParsedStatus = 0;
+  let preParsedBody = '';
+  await app.apiHandler(
+    preParsedReq,
+    {
+      writeHead(code) { preParsedStatus = code; },
+      end(chunk) { preParsedBody = String(chunk || ''); },
+    },
+    resolveRequestUrl(preParsedReq)
+  );
+  assert.equal(preParsedStatus, 200);
+  assert.ok(JSON.parse(preParsedBody).token);
 });
