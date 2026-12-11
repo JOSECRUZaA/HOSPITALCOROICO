@@ -1,0 +1,19 @@
+{
+  "name": "inventario-farmacia-coroico-mvp",
+  "version": "1.0.0",
+  "description": "MVP - Sistema de Control de Inventarios Farmaceuticos - Hospital General de los Yungas de Coroico",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "test": "node --test --no-warnings tests/mvp.test.js",
+    "reset-db": "node --no-warnings src/db/reset.js"
+  },
+  "keywords": [
+    "farmacia",
+    "inventario",
+    "fefo",
+    "hospital",
+    "mvp"
+  ],
+  "license": "MIT"
+}

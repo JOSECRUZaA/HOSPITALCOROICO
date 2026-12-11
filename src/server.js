@@ -1,0 +1,94 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { openDatabase } = require('./db/schema');
+const { seedDatabase } = require('./db/seed');
+const { InventoryService } = require('./services/inventoryService');
+const { AuthService } = require('./services/authService');
+const { createApiHandler } = require('./routes/api');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function createApp(options = {}) {
+  const db = openDatabase(options.dbPath);
+  seedDatabase(db);
+
+  const inv = new InventoryService(db);
+  const auth = new AuthService(db, inv.writeBitacora);
+  const apiHandler = createApiHandler(db, auth, inv);
+  const publicDir = path.join(__dirname, '..', 'public');
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+
+    if (urlObj.pathname.startsWith('/api/')) {
+      return apiHandler(req, res, urlObj);
+    }
+
+    // Serve static frontend files
+    let relPath = urlObj.pathname === '/' ? '/index.html' : urlObj.pathname;
+    relPath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    let filePath = path.join(publicDir, relPath);
+
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(publicDir, 'index.html');
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const mime = MIME_TYPES[ext] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime });
+    fs.createReadStream(filePath).pipe(res);
+  });
+
+  // Job periodico cada 60s para mantener estados de lotes y alertas sincronizados
+  const syncTimer = setInterval(() => {
+    try {
+      inv.syncLotStatesAndAlerts();
+    } catch (err) {
+      console.error('[SyncJob]', err);
+    }
+  }, 60_000);
+  syncTimer.unref();
+
+  return {
+    db,
+    inv,
+    auth,
+    apiHandler,
+    server,
+    close() {
+      clearInterval(syncTimer);
+      server.close();
+      db.close();
+    },
+  };
+}
+
+if (require.main === module) {
+  const PORT = Number.parseInt(process.env.PORT || '3000', 10);
+  const HOST = process.env.HOST || '127.0.0.1';
+  const app = createApp();
+
+  app.server.listen(PORT, HOST, () => {
+    console.log('');
+    console.log('===================================================================');
+    console.log('  SISTEMA DE CONTROL DE INVENTARIOS FARMACEUTICOS (MVP)');
+    console.log('  Hospital General de los Yungas de Coroico');
+    console.log('===================================================================');
+    console.log(`  Servidor local activo: http://localhost:${PORT}`);
+    console.log(`  Base de datos local:   data/inventario_farmacia.sqlite`);
+    console.log('  Presione Ctrl+C para detener el servidor.');
+    console.log('===================================================================');
+    console.log('');
+  });
+}
+
+module.exports = { createApp };
