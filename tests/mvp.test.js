@@ -287,8 +287,10 @@ test('MVP Farmacia: autenticacion, RBAC y reglas de negocio RN-03..RN-13', async
   assert.equal(changeRole.status, 200);
   assert.equal(changeRole.data.item.rol_id, enfermeriaRole.id);
 
-  // 18. Compatibilidad Vercel: rewrite con __path y req.body pre-parseado
-  const { resolveRequestUrl } = require('../src/server');
+  // 18. Compatibilidad Vercel: default export es funcion y maneja req.body pre-parseado
+  const serverModule = require('../src/server');
+  assert.equal(typeof serverModule, 'function');
+  const { resolveRequestUrl } = serverModule;
   const resolved = resolveRequestUrl({
     url: '/api/index?__path=/api/recetas&q=Apaza',
     headers: { host: 'hospitalcoroico.vercel.app' },

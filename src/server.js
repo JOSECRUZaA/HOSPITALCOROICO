@@ -36,7 +36,9 @@ function createApp(options = {}) {
   const inv = new InventoryService(db);
   const auth = new AuthService(db, inv.writeBitacora);
   const apiHandler = createApiHandler(db, auth, inv);
-  const publicDir = path.join(__dirname, '..', 'public');
+  const publicDir = fs.existsSync(path.join(__dirname, '..', 'public'))
+    ? path.join(__dirname, '..', 'public')
+    : path.join(process.cwd(), 'public');
 
   const requestHandler = async (req, res) => {
     const urlObj = resolveRequestUrl(req);
@@ -91,15 +93,22 @@ function createApp(options = {}) {
 }
 
 let cachedApp = null;
-function getVercelHandler() {
-  return async (req, res) => {
+async function vercelHandler(req, res) {
+  try {
     if (!cachedApp) {
       cachedApp = createApp({ disableTimer: true });
     }
-    const urlObj = resolveRequestUrl(req);
-    return cachedApp.apiHandler(req, res, urlObj);
-  };
+    return await cachedApp.requestHandler(req, res);
+  } catch (err) {
+    console.error('[VercelHandlerError]', err);
+    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: err.message || 'Error interno en servidor' }));
+  }
 }
+
+vercelHandler.createApp = createApp;
+vercelHandler.resolveRequestUrl = resolveRequestUrl;
+vercelHandler.getVercelHandler = () => vercelHandler;
 
 if (require.main === module) {
   const PORT = Number.parseInt(process.env.PORT || '3000', 10);
@@ -120,4 +129,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp, getVercelHandler, resolveRequestUrl };
+module.exports = vercelHandler;
