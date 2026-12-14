@@ -623,6 +623,10 @@ input:focus, select:focus, textarea:focus {
 .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger:hover:not(:disabled) { background: #991b1b; }
+.btn-excel { background: #15803d; color: #fff; }
+.btn-excel:hover:not(:disabled) { background: #166534; }
+.btn-pdf { background: #b91c1c; color: #fff; }
+.btn-pdf:hover:not(:disabled) { background: #991b1b; }
 .btn-warning { background: var(--warning); color: #fff; }
 .btn-success { background: var(--success); color: #fff; }
 .btn-outline { background: #fff; color: var(--text); border-color: #cbd5e1; }
@@ -973,8 +977,32 @@ tr:hover td { background: #f8fafc; }
   .main-area::before { left: 50%; width: 320px; height: 320px; }
 }
 
+.print-report-header {
+  display: none;
+}
+
 @media print {
-  .sidebar, .topbar, .btn, .toolbar, .tabs { display: none !important; }
+  .sidebar, .topbar, .btn, .toolbar, .tabs, .card-header { display: none !important; }
+  .main-area::before { display: none !important; }
   .main-content { padding: 0; }
-  .card { box-shadow: none; border: 1px solid #ccc; }
+  .card { box-shadow: none; border: none; padding: 0; }
+  .print-report-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 2px solid #0f766e;
+  }
+  .print-report-logo {
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .print-report-meta { flex: 1; }
+  .print-hosp { font-size: 13pt; font-weight: 700; color: #0f766e; }
+  .print-sys { font-size: 9pt; color: #475569; }
+  .print-title { font-size: 11pt; font-weight: 700; margin-top: 2px; color: #0f172a; }
+  .print-report-right { text-align: right; font-size: 8.5pt; color: #334155; }
 }

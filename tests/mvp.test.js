@@ -43,9 +43,10 @@ async function apiJson(app, path, { method = 'GET', token, body } = {}) {
   });
 
   await Promise.all([handlerPromise, done]);
-  const raw = Buffer.concat(chunks).toString('utf8');
+  const rawBuffer = Buffer.concat(chunks);
+  const raw = rawBuffer.toString('utf8');
   const data = headers['Content-Type']?.includes('application/json') ? JSON.parse(raw) : raw;
-  return { status, data };
+  return { status, data, headers, rawBuffer };
 }
 
 test('MVP Farmacia: autenticacion, RBAC y reglas de negocio RN-03..RN-13', async (t) => {
@@ -318,4 +319,38 @@ test('MVP Farmacia: autenticacion, RBAC y reglas de negocio RN-03..RN-13', async
   );
   assert.equal(preParsedStatus, 200);
   assert.ok(JSON.parse(preParsedBody).token);
+
+  // 19. Exportacion de reportes en Excel (.xlsx) y PDF (.pdf) con logotipo institucional
+  const xlsxStock = await apiJson(app, '/api/reportes/exportar?tipo=stock&formato=xlsx', { token: farmToken });
+  assert.equal(xlsxStock.status, 200);
+  assert.equal(
+    xlsxStock.headers['Content-Type'],
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+  assert.equal(xlsxStock.rawBuffer.subarray(0, 4).toString('hex'), '504b0304'); // Firma ZIP PK\x03\x04
+  assert.ok(xlsxStock.rawBuffer.includes('xl/media/logo.png'));
+  assert.ok(xlsxStock.rawBuffer.includes('xl/drawings/drawing1.xml'));
+  assert.ok(xlsxStock.rawBuffer.includes('xl/styles.xml'));
+  assert.ok(xlsxStock.rawBuffer.includes('xl/worksheets/sheet1.xml'));
+
+  const xlsxCompleto = await apiJson(app, '/api/reportes/exportar?tipo=completo&formato=xlsx', { token: farmToken });
+  assert.equal(xlsxCompleto.status, 200);
+  assert.equal(xlsxCompleto.rawBuffer.subarray(0, 4).toString('hex'), '504b0304');
+  for (let s = 1; s <= 5; s += 1) {
+    assert.ok(xlsxCompleto.rawBuffer.includes(`xl/worksheets/sheet${s}.xml`));
+    assert.ok(xlsxCompleto.rawBuffer.includes(`xl/drawings/drawing${s}.xml`));
+  }
+  assert.ok(xlsxCompleto.rawBuffer.includes('xl/media/logo.png'));
+
+  for (const pdfTipo of ['stock', 'perdidas']) {
+    const pdfRes = await apiJson(app, `/api/reportes/exportar?tipo=${pdfTipo}&formato=pdf`, { token: farmToken });
+    assert.equal(pdfRes.status, 200);
+    assert.equal(pdfRes.headers['Content-Type'], 'application/pdf');
+    const pdfAscii = pdfRes.rawBuffer.toString('latin1');
+    assert.ok(pdfAscii.startsWith('%PDF-1.4'));
+    assert.ok(pdfAscii.trimEnd().endsWith('%%EOF'));
+    assert.ok(pdfAscii.includes('/ImLogo'));
+    assert.ok(pdfAscii.includes('/WinAnsiEncoding'));
+    assert.ok(pdfAscii.includes('HOSPITAL GENERAL DE LOS YUNGAS'));
+  }
 });

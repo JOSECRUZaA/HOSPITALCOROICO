@@ -1,5 +1,6 @@
 const { AppError } = require('../services/inventoryService');
 const { hashPassword } = require('../services/authService');
+const { buildXlsxReport, buildPdfReport, normalizeReportType } = require('../services/reportExportService');
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -294,8 +295,39 @@ function createApiHandler(db, auth, inv) {
 
       if (method === 'GET' && pathname === '/api/reportes/exportar') {
         if (!requirePerm(session, res, 'reporte.ver')) return;
-        const tipo = searchParams.get('tipo') || 'stock';
+        const tipo = normalizeReportType(searchParams.get('tipo') || 'stock');
+        const formato = String(searchParams.get('formato') || 'csv').trim().toLowerCase();
         const reps = inv.getReportes();
+        const bitacora = tipo === 'bitacora' ? inv.listBitacora(250) : [];
+        const meta = {
+          usuario: user.nombre_completo,
+          rol: user.rol_nombre,
+        };
+        const now = new Date();
+        const fechaTag = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+
+        if (formato === 'xlsx') {
+          const buffer = buildXlsxReport(tipo, reps, bitacora, meta);
+          res.writeHead(200, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': `attachment; filename="reporte_${tipo}_${fechaTag}.xlsx"`,
+            'Content-Length': buffer.length,
+            'Cache-Control': 'no-store',
+          });
+          return res.end(buffer);
+        }
+
+        if (formato === 'pdf') {
+          const buffer = buildPdfReport(tipo, reps, bitacora, meta);
+          res.writeHead(200, {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="reporte_${tipo}_${fechaTag}.pdf"`,
+            'Content-Length': buffer.length,
+            'Cache-Control': 'no-store',
+          });
+          return res.end(buffer);
+        }
+
         let csv = '';
         if (tipo === 'vencimientos') {
           csv = toCsv(
@@ -309,6 +341,13 @@ function createApiHandler(db, auth, inv) {
             ['medicamento_codigo', 'medicamento_nombre', 'concentracion', 'numero_lote', 'fecha_vencimiento', 'cantidad_perdida', 'origen', 'fecha_evento'],
             reps.perdidasVencimiento
           );
+        } else if (tipo === 'desvios') {
+          csv = toCsv(
+            ['fecha_hora', 'receta_id', 'medicamento_nombre', 'lote_sugerido', 'lote_entregado', 'cantidad', 'justificacion_desvio', 'dispensado_por'],
+            reps.desvios
+          );
+        } else if (tipo === 'bitacora') {
+          csv = toCsv(['id', 'fecha_hora', 'usuario_id', 'username', 'nombre_completo', 'accion', 'entidad', 'entidad_id', 'datos_nuevos'], bitacora);
         } else {
           csv = toCsv(
             ['medicamento_id', 'codigo', 'nombre', 'concentracion', 'stock_disponible', 'stock_minimo', 'stock_critico'],
@@ -317,7 +356,7 @@ function createApiHandler(db, auth, inv) {
         }
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
-          'Content-Disposition': `attachment; filename="reporte_${tipo}.csv"`,
+          'Content-Disposition': `attachment; filename="reporte_${tipo}_${fechaTag}.csv"`,
         });
         return res.end(csv);
       }

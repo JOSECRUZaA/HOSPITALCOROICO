@@ -1372,15 +1372,33 @@ async function renderReportes(container) {
     canBitacora ? api('/api/bitacora') : Promise.resolve({ items: [] }),
   ]);
 
+  const TAB_TO_API = {
+    stock: 'stock',
+    venc: 'vencimientos',
+    perdidas: 'perdidas',
+    consumo: 'consumo',
+    desvios: 'desvios',
+    bitacora: 'bitacora',
+  };
+  const TAB_TITLES = {
+    stock: 'Reporte de Stock Consolidado por Medicamento',
+    venc: 'Reporte de Próximos Vencimientos (7 / 15 / 30 días)',
+    perdidas: 'Reporte de Pérdidas por Vencimiento',
+    consumo: 'Reporte de Consumo y Medicamentos Más Recetados',
+    desvios: 'Reporte de Desvíos FEFO Auditados',
+    bitacora: 'Bitácora de Auditoría del Sistema',
+  };
+  const activeTitle = TAB_TITLES[state.reportTab] || 'Reporte Operativo';
+  const fechaActual = new Date().toLocaleString('es-BO', { dateStyle: 'short', timeStyle: 'short' });
+
   container.innerHTML = `
     <div class="card">
       <div class="card-header">
         <h3>Reportes Operativos y Auditoría</h3>
         <div class="toolbar">
-          <button class="btn btn-outline btn-sm" id="btn-dl-stock">Exportar Stock (CSV)</button>
-          <button class="btn btn-outline btn-sm" id="btn-dl-venc">Exportar Vencimientos (CSV)</button>
-          <button class="btn btn-outline btn-sm" id="btn-dl-perd">Exportar Pérdidas (CSV)</button>
-          <button class="btn btn-outline btn-sm" id="btn-dl-cons">Exportar Consumo (CSV)</button>
+          <button class="btn btn-excel btn-sm" id="btn-dl-xlsx">Descargar Excel (.xlsx)</button>
+          <button class="btn btn-pdf btn-sm" id="btn-dl-pdf">Descargar PDF</button>
+          <button class="btn btn-outline btn-sm" id="btn-dl-xlsx-all" title="Descarga un libro Excel con todas las hojas operativas">Excel Completo</button>
           <button class="btn btn-primary btn-sm" onclick="window.print()">Imprimir</button>
         </div>
       </div>
@@ -1394,27 +1412,62 @@ async function renderReportes(container) {
         ${canBitacora ? `<button class="btn btn-sm ${state.reportTab === 'bitacora' ? 'btn-primary' : 'btn-outline'}" data-tab="bitacora">Bitácora de auditoría</button>` : ''}
       </div>
 
+      <div class="print-report-header">
+        <img src="/assets/logo-hospital.png" alt="Logo Hospital" class="print-report-logo" />
+        <div class="print-report-meta">
+          <div class="print-hosp">HOSPITAL GENERAL DE LOS YUNGAS — COROICO (2° NIVEL)</div>
+          <div class="print-sys">Sistema de Control de Inventarios Farmacéuticos</div>
+          <div class="print-title">${esc(activeTitle)}</div>
+        </div>
+        <div class="print-report-right">
+          <div><strong>Fecha:</strong> ${esc(fechaActual)}</div>
+          <div><strong>Responsable:</strong> ${esc(state.usuario?.nombre_completo || '')}</div>
+          <div><strong>Rol:</strong> ${esc(state.usuario?.rol_nombre || '')}</div>
+        </div>
+      </div>
+
       <div id="rep-content" class="table-wrap"></div>
     </div>
   `;
 
-  const downloadCsv = async (tipo) => {
-    const resp = await fetch(`/api/reportes/exportar?tipo=${tipo}`, {
-      headers: { Authorization: `Bearer ${state.token}` },
-    });
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `reporte_${tipo}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadReport = async (tipo, formato) => {
+    try {
+      const resp = await fetch(`/api/reportes/exportar?tipo=${encodeURIComponent(tipo)}&formato=${encodeURIComponent(formato)}`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+      });
+      if (!resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        throw new Error(errData.error || 'No se pudo generar el reporte.');
+      }
+      const disp = resp.headers.get('content-disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `reporte_${tipo}.${formato}`;
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Reporte descargado: ${filename}`, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   };
 
-  document.getElementById('btn-dl-stock').addEventListener('click', () => downloadCsv('stock'));
-  document.getElementById('btn-dl-venc').addEventListener('click', () => downloadCsv('vencimientos'));
-  document.getElementById('btn-dl-perd').addEventListener('click', () => downloadCsv('perdidas'));
-  document.getElementById('btn-dl-cons').addEventListener('click', () => downloadCsv('consumo'));
+  document.getElementById('btn-dl-xlsx').addEventListener('click', () => {
+    const tipo = TAB_TO_API[state.reportTab] || 'stock';
+    downloadReport(tipo, 'xlsx');
+  });
+  document.getElementById('btn-dl-pdf').addEventListener('click', () => {
+    const tipo = TAB_TO_API[state.reportTab] || 'stock';
+    downloadReport(tipo, 'pdf');
+  });
+  document.getElementById('btn-dl-xlsx-all').addEventListener('click', () => {
+    downloadReport('completo', 'xlsx');
+  });
 
   const renderTab = () => {
     const el = document.getElementById('rep-content');
